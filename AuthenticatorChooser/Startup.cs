@@ -6,6 +6,7 @@ using McMaster.Extensions.CommandLineUtils.Conventions;
 using Microsoft.Win32;
 using Microsoft.Win32.TaskScheduler;
 using NLog;
+using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
 using System.Windows.Forms;
@@ -129,20 +130,26 @@ public class Startup {
 
     private bool registerAsStartupProgram() {
         try {
+            if (Environment.ProcessPath!.Contains(@"\WindowsApps\")) { // MSIX packages have their own startup tasks
+                Process.Start(new ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true });
+                return true;
+            }
+
             string domainAndUsername = CURRENT_USER.Name;
 
             TaskDefinition scheduledTask = TaskService.Instance.NewTask();
             scheduledTask.RegistrationInfo.Author = "Ben Hutchison";
             scheduledTask.RegistrationInfo.Date   = DateTime.Now;
             scheduledTask.RegistrationInfo.Description =
-                $"{PROGRAM_NAME} is a background program that skips the phone pairing option and chooses the USB security key in Windows FIDO/WebAuthn prompts. \n\nThis scheduled task starts {PROGRAM_NAME} for you on login. {PROGRAM_NAME} uses UIAccess (declared in its application manifest) to interact with the Windows 11 FIDO prompts beginning in January 2026, so it no longer needs to run elevated. \n\nhttps://github.com/Aldaviva/{PROGRAM_NAME}";
-            scheduledTask.Principal.RunLevel                  = TaskRunLevel.LUA; // #44: CredentialUIBroker runs at the UIAccess integrity level; the app's uiAccess="true" manifest lets it interact without elevation, so run as a standard user (LUA) instead of Highest
+                $"{PROGRAM_NAME} is a background program that skips the phone pairing option and chooses the USB security key in Windows FIDO/WebAuthn prompts. \n\nThis scheduled task is necessary to start {PROGRAM_NAME} for you on login. \n\nhttps://github.com/Aldaviva/{PROGRAM_NAME}";
+            scheduledTask.Principal.RunLevel                  = TaskRunLevel.LUA;
             scheduledTask.Settings.Enabled                    = true;
             scheduledTask.Settings.ExecutionTimeLimit         = TimeSpan.Zero;
             scheduledTask.Settings.DisallowStartIfOnBatteries = false;
             scheduledTask.Settings.StopIfGoingOnBatteries     = false;
             scheduledTask.Settings.Compatibility              = TaskCompatibility.V2_3;
-            scheduledTask.Actions.Add(Environment.ProcessPath!, skipAllNonSecurityKeyOptions ? "--skip-all-non-security-key-options" : null);
+            // Task Scheduler can't directly start UIAccess programs without elevation (ERROR_ELEVATION_REQUIRED), but the shell can
+            scheduledTask.Actions.Add("cmd.exe", $"/c start \"\" \"{Environment.ProcessPath}\" {(skipAllNonSecurityKeyOptions ? "--skip-all-non-security-key-options" : null)}");
             scheduledTask.Triggers.Add(new LogonTrigger { Enabled = true, UserId = domainAndUsername, Delay = TimeSpan.FromSeconds(15) });
             TaskService.Instance.RootFolder.RegisterTaskDefinition($"{PROGRAM_NAME} \u2013 {Environment.UserName}", scheduledTask, TaskCreation.CreateOrUpdate, domainAndUsername, null,
                 TaskLogonType.InteractiveToken);
