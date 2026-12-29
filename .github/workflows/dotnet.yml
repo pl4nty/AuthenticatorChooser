@@ -57,29 +57,31 @@ jobs:
         $exe = Get-ChildItem "${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/*.exe"
         AzureSignTool sign -kvu $env:KEY_VAULT_URL -kvc $env:KEY_VAULT_CERT -kvm -tr http://timestamp.acs.microsoft.com -td sha256 -fd sha256 $exe.FullName
 
-    - name: Build installer
-      run: |
-        choco install innosetup --no-progress -y
-        curl.exe -fsSL https://raw.githubusercontent.com/DomGries/InnoDependencyInstaller/master/CodeDependencies.iss -o ${{ env.ProjectName }}/CodeDependencies.iss
-        $exe = (Get-Item "${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/${{ env.ProjectName }}.exe").FullName
-        $version = (Get-Item $exe).VersionInfo.FileVersion
-        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
-          /DArch=${{ matrix.targetPlatform }} `
-          /DSourceExe="$exe" `
-          /DAppVersion="$version" `
-          ${{ env.ProjectName }}/Setup.iss
-
-    - name: Sign installer
+    - name: Package MSIX
       env:
         KEY_VAULT_URL: ${{ vars.KEY_VAULT_URL }}
         KEY_VAULT_CERT: ${{ vars.KEY_VAULT_CERT }}
       run: |
-        $installer = Get-ChildItem "${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/*-Setup.exe"
-        AzureSignTool sign -kvu $env:KEY_VAULT_URL -kvc $env:KEY_VAULT_CERT -kvm -tr http://timestamp.acs.microsoft.com -td sha256 -fd sha256 $installer.FullName
+        $exe = Get-Item "${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/${{ env.ProjectName }}.exe"
+        $msix = "$($exe.DirectoryName)/${{ env.ProjectName }}-${{ matrix.targetPlatform }}.msix"
+        Copy-Item $exe ${{ env.ProjectName }}/Msix
+
+        $manifestPath = Resolve-Path "${{ env.ProjectName }}/Msix/AppxManifest.xml"
+        [xml] $manifest = Get-Content $manifestPath
+        $manifest.Package.Identity.Publisher = (Get-AuthenticodeSignature $exe).SignerCertificate.Subject
+        $manifest.Package.Identity.Version = $exe.VersionInfo.FileVersion
+        $manifest.Package.Identity.ProcessorArchitecture = "${{ matrix.targetPlatform }}" -replace "win-"
+        $manifest.Save($manifestPath)
+
+        $makeappx = Get-Item "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.*/x64/makeappx.exe" | Select-Object -Last 1
+        & $makeappx pack /o /d ${{ env.ProjectName }}/Msix /p $msix
+        AzureSignTool sign -kvu $env:KEY_VAULT_URL -kvc $env:KEY_VAULT_CERT -kvm -tr http://timestamp.acs.microsoft.com -td sha256 -fd sha256 $msix
 
     - name: Upload build artifacts
       uses: actions/upload-artifact@v7
       with:
         name: ${{ env.ProjectName }}-${{ matrix.targetPlatform }}
-        path: ${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/*.exe
+        path: |
+          ${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/*.exe
+          ${{ env.ProjectName }}/bin/Release/net8.0-windows/${{ matrix.targetPlatform }}/publish/*.msix
         if-no-files-found: error

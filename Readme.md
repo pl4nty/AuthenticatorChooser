@@ -57,11 +57,17 @@ Even if this program doesn't click the Next button (because an extra choice was 
 
 ## Installation
 
-### Installer
+### MSIX
 
-1. [Download the latest `Setup.exe` installer for your CPU architecture.](https://github.com/Aldaviva/AuthenticatorChooser/releases/latest)
-1. Run it. It installs the [.NET Desktop Runtime 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0/runtime) if it's missing, installs to `C:\Program Files\AuthenticatorChooser\`, starts the program, and adds a Startup shortcut so it launches automatically each time you log in.
-1. If you'd like to specify additional [command-line arguments](https://github.com/Aldaviva/AuthenticatorChooser/wiki/Command%E2%80%90line-arguments) like `--skip-all-non-security-key-options`, open your Startup folder (press <kbd>⊞ Win</kbd>+<kbd>R</kbd> and enter `shell:startup`), then edit the `AuthenticatorChooser` shortcut and append the arguments to its `Target`.
+This requires an administrator account, because Windows doesn't let standard users install packages that use UIAccess. Standard users should use the [manual installation](#manual-zip) instead.
+
+1. [Download the latest `.msix` file for your CPU architecture.](https://github.com/Aldaviva/AuthenticatorChooser/releases/latest)
+1. Install it from an elevated PowerShell window.
+    ```ps1
+    Add-AppxPackage .\AuthenticatorChooser-win-x64.msix
+    ```
+1. Start AuthenticatorChooser from the Start menu once. After that, it runs automatically on user logon.
+1. To always choose the security key (`--skip-all-non-security-key-options`), go to Settings › Apps › Startup, then turn off `AuthenticatorChooser` and turn on `AuthenticatorChooser (skip all non-security key options)`.
 
 ### Manual (ZIP)
 
@@ -74,7 +80,7 @@ Even if this program doesn't click the Next button (because an extra choice was 
         ```ps1
         .\AuthenticatorChooser --autostart-on-logon
         ```
-    - Manually add a new task to Task Scheduler that starts `AuthenticatorChooser.exe` as your user when you log in to Windows
+    - Manually add a shortcut to `AuthenticatorChooser.exe` in your Startup folder (`shell:startup`)
 
 ## Demo
 
