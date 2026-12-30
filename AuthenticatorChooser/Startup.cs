@@ -4,7 +4,6 @@ using ManagedWinapi.Windows;
 using McMaster.Extensions.CommandLineUtils;
 using McMaster.Extensions.CommandLineUtils.Conventions;
 using Microsoft.Win32;
-using Microsoft.Win32.TaskScheduler;
 using NLog;
 using System.Reflection;
 using System.Security.Principal;
@@ -33,9 +32,6 @@ public class Startup {
     // #30
     [Option("--autosubmit-pin-length", CommandOptionType.SingleValue)]
     public int? autosubmitPinLength { get; }
-
-    [Option("--autostart-on-logon", CommandOptionType.NoValue)]
-    public bool autostartOnLogon { get; }
 
     [Option("-l|--log", CommandOptionType.SingleOrNoValue)]
     public (bool enabled, string? filename) log { get; }
@@ -71,10 +67,6 @@ public class Startup {
             if (help) {
                 showUsage();
                 return 0;
-            }
-
-            if (autostartOnLogon && !registerAsStartupProgram()) {
-                return 1;
             }
 
             using Mutex singleInstanceLock = new(true, $@"Local\{PROGRAM_NAME}_{CURRENT_USER.User?.Value}", out bool isOnlyInstance);
@@ -127,46 +119,6 @@ public class Startup {
         }
     }
 
-    private bool registerAsStartupProgram() {
-        try {
-            string domainAndUsername = CURRENT_USER.Name;
-
-            TaskDefinition scheduledTask = TaskService.Instance.NewTask();
-            scheduledTask.RegistrationInfo.Author = "Ben Hutchison";
-            scheduledTask.RegistrationInfo.Date   = DateTime.Now;
-            scheduledTask.RegistrationInfo.Description =
-                $"{PROGRAM_NAME} is a background program that skips the phone pairing option and chooses the USB security key in Windows FIDO/WebAuthn prompts. \n\nThis scheduled task starts {PROGRAM_NAME} for you on login. {PROGRAM_NAME} uses UIAccess (declared in its application manifest) to interact with the Windows 11 FIDO prompts beginning in January 2026, so it no longer needs to run elevated. \n\nhttps://github.com/Aldaviva/{PROGRAM_NAME}";
-            scheduledTask.Principal.RunLevel                  = TaskRunLevel.LUA; // #44: CredentialUIBroker runs at the UIAccess integrity level; the app's uiAccess="true" manifest lets it interact without elevation, so run as a standard user (LUA) instead of Highest
-            scheduledTask.Settings.Enabled                    = true;
-            scheduledTask.Settings.ExecutionTimeLimit         = TimeSpan.Zero;
-            scheduledTask.Settings.DisallowStartIfOnBatteries = false;
-            scheduledTask.Settings.StopIfGoingOnBatteries     = false;
-            scheduledTask.Settings.Compatibility              = TaskCompatibility.V2_3;
-            scheduledTask.Actions.Add(Environment.ProcessPath!, skipAllNonSecurityKeyOptions ? "--skip-all-non-security-key-options" : null);
-            scheduledTask.Triggers.Add(new LogonTrigger { Enabled = true, UserId = domainAndUsername, Delay = TimeSpan.FromSeconds(15) });
-            TaskService.Instance.RootFolder.RegisterTaskDefinition($"{PROGRAM_NAME} \u2013 {Environment.UserName}", scheduledTask, TaskCreation.CreateOrUpdate, domainAndUsername, null,
-                TaskLogonType.InteractiveToken);
-
-            // #44: Remove the old 0.4.0 registry startup entry, which is no longer adequate. This removal avoids both starting twice and showing a UAC prompt on each login.
-            using RegistryKey? userRun = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-            if (userRun is not null) {
-                try {
-                    userRun.DeleteValue(PROGRAM_NAME, true);
-                    logger!.Info("Removed old registry startup entry, which has now been replaced with a Scheduled Task.");
-                } catch (ArgumentException) {
-                    // value had already been removed from the registry before this execution
-                }
-            }
-
-            MessageBox.Show($"{PROGRAM_NAME} is now running in the background, and will also start automatically each time you log in to Windows.", PROGRAM_NAME, MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return true;
-        } catch (Exception e) when (e is not OutOfMemoryException) {
-            MessageBox.Show($"Failed to register {PROGRAM_NAME} to start automatically on Windows logon: {e.GetType().Name} {e.Message}", PROGRAM_NAME, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-    }
-
     private static void showUsage() {
         string processFilename = Path.GetFileName(Environment.ProcessPath)!;
         MessageBox.Show(
@@ -174,9 +126,6 @@ public class Startup {
             {processFilename}
                 Runs this program in the background, waiting for FIDO credential dialog boxes to open and choosing the Security Key option each time.
               
-            {processFilename} --autostart-on-logon
-                Registers this program to start automatically every time the current user logs on to Windows, and also leaves it running in the background like the first example.
-                
             {processFilename} --skip-all-non-security-key-options
                 Forces this program to choose the Security Key option even if there are other valid options, such as an already-paired phone or Windows Hello PIN or biometrics. By default, without this option, it will only choose the Security Key if the sole other option is pairing a new phone. This is an aggressive behavior, so if it skips an option you need, remember that you can hold Shift when the FIDO prompt appears to temporarily disable this program and manually choose a different option.
                 

@@ -32,10 +32,12 @@ SolidCompression=yes
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+; A standard user installs with a different admin account, so {userstartup} would be the wrong user's folder
+Name: "{commonstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "{code:GetArguments}"
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Start {#AppName} now"; Flags: nowait runascurrentuser
+; UIAccess programs can only be started by an unelevated process using ShellExecute, because CreateProcess fails with ERROR_ELEVATION_REQUIRED
+Filename: "{app}\{#AppExeName}"; Parameters: "{code:GetArguments}"; Description: "Start {#AppName} now"; Flags: nowait runasoriginaluser shellexec
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/im {#AppExeName} /f"; Flags: runhidden; RunOnceId: "StopApp"
@@ -44,8 +46,40 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/im {#AppExeName} /f"; Flags: runhi
 #include "CodeDependencies.iss"
 
 [Code]
+var
+  ArgumentsPage: TInputQueryWizardPage;
+
+function GetArguments(Param: String): String;
+begin
+  Result := ArgumentsPage.Values[0];
+end;
+
+<event('InitializeWizard')>
+procedure CreateArgumentsPage;
+begin
+  ArgumentsPage := CreateInputQueryPage(wpSelectDir, 'Options', 'Customize how {#AppName} runs for all users of this computer.',
+    'Optionally enter command-line arguments, such as --skip-all-non-security-key-options.');
+  ArgumentsPage.Add('Arguments:', False);
+  // Silent installs can use /Arguments="...", and upgrades keep the previous value
+  ArgumentsPage.Values[0] := ExpandConstant('{param:Arguments|' + GetPreviousData('Arguments', '') + '}');
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'Arguments', ArgumentsPage.Values[0]);
+end;
+
 function InitializeSetup: Boolean;
 begin
   Dependency_AddDotNet80Desktop;
   Result := True;
+end;
+
+// Restart Manager can't close instances in other users' sessions, which would make upgrades fail because the file is in use
+<event('PrepareToInstall')>
+function StopApp(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/im {#AppExeName} /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
