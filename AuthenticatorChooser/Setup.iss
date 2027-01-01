@@ -32,11 +32,9 @@ SolidCompression=yes
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-; A standard user installs with a different admin account, so {userstartup} would be the wrong user's folder
 Name: "{commonstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "{code:GetArguments}"
 
 [Run]
-; UIAccess programs can only be started by an unelevated process using ShellExecute, because CreateProcess fails with ERROR_ELEVATION_REQUIRED
 Filename: "{app}\{#AppExeName}"; Parameters: "{code:GetArguments}"; Description: "Start {#AppName} now"; Flags: nowait runasoriginaluser shellexec
 
 [UninstallRun]
@@ -60,7 +58,6 @@ begin
   ArgumentsPage := CreateInputQueryPage(wpSelectDir, 'Options', 'Customize how {#AppName} runs for all users of this computer.',
     'Optionally enter command-line arguments, such as --skip-all-non-security-key-options.');
   ArgumentsPage.Add('Arguments:', False);
-  // Silent installs can use /Arguments="...", and upgrades keep the previous value
   ArgumentsPage.Values[0] := ExpandConstant('{param:Arguments|' + GetPreviousData('Arguments', '') + '}');
 end;
 
@@ -75,7 +72,6 @@ begin
   Result := True;
 end;
 
-// Restart Manager can't close instances in other users' sessions, which would make upgrades fail because the file is in use
 <event('PrepareToInstall')>
 function StopApp(var NeedsRestart: Boolean): String;
 var
